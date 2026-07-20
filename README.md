@@ -10,8 +10,10 @@ on your phone.
 ## How to play
 
 1. **Setup** — add everyone's name, pick one or more word categories, and choose a mode:
-   - 🕵️ **Classic** — the imposter is told they're the imposter and gets a small hint
+   - 🕵️ **Classic** — the imposter is told they're the imposter and gets an easy hint
      (e.g. the word is *Bacon*, the hint is *"meat"*).
+   - 🌶️ **Hard Hints** — same, but the hint is vague and indirect (the word is *Tokyo*,
+     the hint is *"very crowded, very polite"* — not *"Japanese capital"*).
    - 🕳️ **No Hint** — the imposter knows they're the imposter but gets nothing else.
    - 🎭 **Undercover** — nobody is told anything. The imposter just receives a *similar*
      word (crew sees *Pizza*, imposter sees *Lasagna*) and has no idea they're the odd
@@ -51,7 +53,7 @@ it, so after the first load it works offline.
 ```
 index.html      all screens (setup / reveal / discuss / results)
 css/style.css   sticker-style mobile UI
-js/words.js     word database: 18 categories × 40+ entries {word, hint, similar}
+js/words.js     word database: 18 categories × 40+ entries {word, easy hint, hard hint, similar}
 js/app.js       game state machine
 sw.js           offline cache
 manifest.json   PWA manifest

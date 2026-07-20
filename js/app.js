@@ -30,13 +30,19 @@
       id: "classic",
       emoji: "🕵️",
       title: "Classic",
-      desc: "Everyone gets the word. The imposter knows they're the imposter and gets a hint."
+      desc: "Everyone gets the word. The imposter knows they're the imposter and gets an easy hint."
+    },
+    {
+      id: "hardhint",
+      emoji: "🌶️",
+      title: "Hard Hints",
+      desc: "Like Classic, but the imposter's hint is vague and sneaky — no dead giveaways."
     },
     {
       id: "nohint",
       emoji: "🕳️",
       title: "No Hint",
-      desc: "Same as Classic, but the imposter gets no hint at all. Brutal."
+      desc: "The imposter knows they're the imposter but gets no hint at all. Brutal."
     },
     {
       id: "undercover",
@@ -366,6 +372,7 @@
       catKey: pick.key,
       word: pick.entry.w,
       hint: pick.entry.h,
+      hardHint: pick.entry.hh,
       similar: pick.entry.s,
       imposters,
       idx: 0,
@@ -431,8 +438,11 @@
       // looks exactly like a crew card — just a different word
       return `<div class="word-pill">${escapeHTML(round.similar)}</div>`;
     }
-    const hint = settings.mode === "classic"
-      ? `<span class="ip-hint">Hint: ${escapeHTML(round.hint)}</span>`
+    const hintText =
+      settings.mode === "classic" ? round.hint :
+      settings.mode === "hardhint" ? round.hardHint : null;
+    const hint = hintText
+      ? `<span class="ip-hint">Hint: ${escapeHTML(hintText)}</span>`
       : `<span class="ip-task">Blend in. Don't get caught.</span>`;
     return `<div class="imposter-pill"><span class="ip-title">You are the imposter!</span>${hint}</div>`;
   }
@@ -581,10 +591,12 @@
     }
 
     const cat = WORD_DB[round.catKey];
-    $("results-cat").textContent =
-      settings.mode === "classic"
-        ? `${cat.emoji} ${cat.name} · the hint was “${round.hint}”`
-        : `${cat.emoji} ${cat.name}`;
+    const usedHint =
+      settings.mode === "classic" ? round.hint :
+      settings.mode === "hardhint" ? round.hardHint : null;
+    $("results-cat").textContent = usedHint
+      ? `${cat.emoji} ${cat.name} · the hint was “${usedHint}”`
+      : `${cat.emoji} ${cat.name}`;
 
     const crewBtn = $("btn-crew-won");
     const impBtn = $("btn-imp-won");
