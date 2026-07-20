@@ -1,0 +1,671 @@
+/* Imposter?! — game logic */
+(function () {
+  "use strict";
+
+  /* ---------------- persistence ---------------- */
+
+  const LS = {
+    players: "iw_players",
+    settings: "iw_settings",
+    used: "iw_used_words",
+    score: "iw_score"
+  };
+
+  function load(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+  function save(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+  }
+
+  /* ---------------- state ---------------- */
+
+  const MODES = [
+    {
+      id: "classic",
+      emoji: "🕵️",
+      title: "Classic",
+      desc: "Everyone gets the word. The imposter knows they're the imposter and gets a hint."
+    },
+    {
+      id: "nohint",
+      emoji: "🕳️",
+      title: "No Hint",
+      desc: "Same as Classic, but the imposter gets no hint at all. Brutal."
+    },
+    {
+      id: "undercover",
+      emoji: "🎭",
+      title: "Undercover",
+      desc: "Nobody is told they're the imposter — they just get a slightly different word."
+    }
+  ];
+
+  const IMPOSTER_OPTS = [
+    { id: "1", label: "1", note: "one imposter" },
+    { id: "2", label: "2", note: "two imposters (5+ players)" },
+    { id: "random", label: "?", note: "1 or 2 — nobody knows how many" }
+  ];
+
+  const TIMER_OPTS = [
+    { id: 0, label: "OFF" },
+    { id: 3, label: "3 MIN" },
+    { id: 5, label: "5 MIN" },
+    { id: 8, label: "8 MIN" }
+  ];
+
+  const CARD_COLORS = 6;
+  const HOLD_MS = 350;
+  const MAX_PLAYERS = 12;
+
+  let players = load(LS.players, ["Player 1", "Player 2", "Player 3"]);
+  let settings = Object.assign(
+    { mode: "classic", cats: ["food", "objects", "animals"], imposters: "1", timer: 0 },
+    load(LS.settings, {})
+  );
+  // drop categories that no longer exist in the DB
+  settings.cats = settings.cats.filter((c) => WORD_DB[c]);
+  if (!settings.cats.length) settings.cats = ["food"];
+  let score = load(LS.score, { crew: 0, imp: 0 });
+
+  let round = null;      // { catKey, word, hint, similar, imposters:[], idx, seen:[], starter }
+  let timerState = null; // { remaining, paused, handle }
+  let wakeLock = null;
+
+  /* ---------------- dom helpers ---------------- */
+
+  const $ = (id) => document.getElementById(id);
+  const screens = {
+    setup: $("screen-setup"),
+    reveal: $("screen-reveal"),
+    discuss: $("screen-discuss"),
+    results: $("screen-results")
+  };
+
+  function showScreen(name) {
+    Object.entries(screens).forEach(([key, el]) => {
+      el.classList.toggle("hidden", key !== name);
+      if (key === name) {
+        // retrigger the entrance animation
+        el.style.animation = "none";
+        void el.offsetWidth;
+        el.style.animation = "";
+      }
+    });
+    window.scrollTo(0, 0);
+  }
+
+  function vibrate(pattern) {
+    if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch (_) {} }
+  }
+
+  /* ---------------- modal ---------------- */
+
+  const modal = $("modal");
+  let modalOkHandler = null;
+
+  function askModal(title, text, okLabel, onOk) {
+    $("modal-title").textContent = title;
+    $("modal-text").textContent = text;
+    $("modal-ok").textContent = okLabel;
+    modalOkHandler = onOk;
+    modal.classList.remove("hidden");
+  }
+  $("modal-cancel").addEventListener("click", () => modal.classList.add("hidden"));
+  $("modal-ok").addEventListener("click", () => {
+    modal.classList.add("hidden");
+    if (modalOkHandler) modalOkHandler();
+  });
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) modal.classList.add("hidden");
+  });
+
+  /* ---------------- setup: players ---------------- */
+
+  function renderPlayers() {
+    const list = $("player-list");
+    list.innerHTML = "";
+    players.forEach((name, i) => {
+      const row = document.createElement("div");
+      row.className = "player-row";
+      const dot = document.createElement("span");
+      dot.className = "player-dot";
+      dot.style.background = `var(--c${i % CARD_COLORS})`;
+      const input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = 16;
+      input.value = name;
+      input.setAttribute("aria-label", `Player ${i + 1} name`);
+      input.addEventListener("input", () => {
+        players[i] = input.value;
+        save(LS.players, players);
+      });
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "player-remove";
+      btn.textContent = "×";
+      btn.setAttribute("aria-label", `Remove ${name}`);
+      btn.addEventListener("click", () => {
+        players.splice(i, 1);
+        save(LS.players, players);
+        renderPlayers();
+      });
+      row.append(dot, input, btn);
+      list.appendChild(row);
+    });
+    $("player-count").textContent = `${players.length}/${MAX_PLAYERS} · min 3`;
+    renderImposterSeg();
+  }
+
+  $("player-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("player-input");
+    const name = input.value.trim();
+    if (!name) return;
+    if (players.length >= MAX_PLAYERS) {
+      setError(`Max ${MAX_PLAYERS} players`);
+      return;
+    }
+    players.push(name);
+    save(LS.players, players);
+    input.value = "";
+    renderPlayers();
+    setError("");
+  });
+
+  /* ---------------- setup: modes / segments / categories ---------------- */
+
+  function renderModes() {
+    const list = $("mode-list");
+    list.innerHTML = "";
+    MODES.forEach((m) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mode-card" + (settings.mode === m.id ? " selected" : "");
+      btn.dataset.mode = m.id;
+      btn.innerHTML =
+        `<span class="mode-emoji">${m.emoji}</span>` +
+        `<span class="mode-text"><b>${m.title}</b><span>${m.desc}</span></span>`;
+      btn.addEventListener("click", () => {
+        settings.mode = m.id;
+        save(LS.settings, settings);
+        renderModes();
+      });
+      list.appendChild(btn);
+    });
+  }
+
+  function renderImposterSeg() {
+    const row = $("seg-imposters");
+    row.innerHTML = "";
+    const enough = players.length >= 5;
+    if (!enough && settings.imposters !== "1") {
+      settings.imposters = "1";
+      save(LS.settings, settings);
+    }
+    IMPOSTER_OPTS.forEach((opt) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn" + (settings.imposters === opt.id ? " selected" : "");
+      btn.textContent = opt.label;
+      btn.disabled = opt.id !== "1" && !enough;
+      btn.addEventListener("click", () => {
+        settings.imposters = opt.id;
+        save(LS.settings, settings);
+        renderImposterSeg();
+      });
+      row.appendChild(btn);
+    });
+    const note = document.createElement("span");
+    note.className = "seg-note";
+    const current = IMPOSTER_OPTS.find((o) => o.id === settings.imposters);
+    note.textContent = enough ? current.note : "add 5+ players to unlock more imposters";
+    row.appendChild(note);
+  }
+
+  function renderTimerSeg() {
+    const row = $("seg-timer");
+    row.innerHTML = "";
+    TIMER_OPTS.forEach((opt) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "seg-btn" + (settings.timer === opt.id ? " selected" : "");
+      btn.textContent = opt.label;
+      btn.addEventListener("click", () => {
+        settings.timer = opt.id;
+        save(LS.settings, settings);
+        renderTimerSeg();
+      });
+      row.appendChild(btn);
+    });
+  }
+
+  function renderCats() {
+    const grid = $("cat-grid");
+    grid.innerHTML = "";
+    Object.entries(WORD_DB).forEach(([key, cat]) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cat-chip" + (settings.cats.includes(key) ? " selected" : "");
+      btn.dataset.cat = key;
+      btn.innerHTML = `<span class="cat-emoji">${cat.emoji}</span><span>${cat.name}</span>`;
+      btn.addEventListener("click", () => {
+        const i = settings.cats.indexOf(key);
+        if (i >= 0) settings.cats.splice(i, 1);
+        else settings.cats.push(key);
+        save(LS.settings, settings);
+        renderCats();
+      });
+      grid.appendChild(btn);
+    });
+    updatePoolSize();
+    updateCatsAllBtn();
+  }
+
+  function updatePoolSize() {
+    const n = settings.cats.reduce((sum, key) => sum + WORD_DB[key].words.length, 0);
+    $("pool-size").textContent = n
+      ? `${n} words in play — no repeats until they're all used`
+      : "pick at least one category";
+  }
+
+  function updateCatsAllBtn() {
+    const all = Object.keys(WORD_DB);
+    const allSelected = all.every((k) => settings.cats.includes(k));
+    $("cats-all").textContent = allSelected ? "CLEAR ALL" : "SELECT ALL";
+  }
+
+  $("cats-all").addEventListener("click", () => {
+    const all = Object.keys(WORD_DB);
+    const allSelected = all.every((k) => settings.cats.includes(k));
+    settings.cats = allSelected ? [] : all.slice();
+    save(LS.settings, settings);
+    renderCats();
+  });
+
+  /* ---------------- scoreboard ---------------- */
+
+  function renderScore() {
+    const board = $("scoreboard");
+    const any = score.crew > 0 || score.imp > 0;
+    board.classList.toggle("hidden", !any);
+    $("score-crew").textContent = score.crew;
+    $("score-imp").textContent = score.imp;
+  }
+  $("score-reset").addEventListener("click", () => {
+    score = { crew: 0, imp: 0 };
+    save(LS.score, score);
+    renderScore();
+  });
+
+  /* ---------------- word picking (no repeats) ---------------- */
+
+  function pickWord(cats) {
+    const used = load(LS.used, {});
+    let pool = [];
+    const buildPool = () => {
+      pool = [];
+      cats.forEach((key) => {
+        const usedSet = new Set(used[key] || []);
+        WORD_DB[key].words.forEach((entry, i) => {
+          if (!usedSet.has(i)) pool.push({ key, i, entry });
+        });
+      });
+    };
+    buildPool();
+    if (!pool.length) {
+      // every word in the selected categories has been played — start fresh
+      cats.forEach((key) => { used[key] = []; });
+      buildPool();
+    }
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    used[pick.key] = (used[pick.key] || []).concat(pick.i);
+    save(LS.used, used);
+    return pick;
+  }
+
+  /* ---------------- round lifecycle ---------------- */
+
+  function setError(msg) {
+    $("setup-error").textContent = msg;
+  }
+
+  function validateSetup() {
+    const names = players.map((p) => p.trim());
+    if (names.length < 3) return "You need at least 3 players";
+    if (names.some((n) => !n)) return "Give every player a name";
+    if (!settings.cats.length) return "Pick at least one category";
+    return null;
+  }
+
+  function imposterCountFor(n) {
+    if (settings.imposters === "2") return n >= 5 ? 2 : 1;
+    if (settings.imposters === "random") return n >= 5 && Math.random() < 0.35 ? 2 : 1;
+    return 1;
+  }
+
+  function startRound() {
+    players = players.map((p) => p.trim());
+    save(LS.players, players);
+
+    const pick = pickWord(settings.cats);
+    const n = players.length;
+    const count = imposterCountFor(n);
+    const indices = [...Array(n).keys()];
+    const imposters = [];
+    for (let k = 0; k < count; k++) {
+      imposters.push(indices.splice(Math.floor(Math.random() * indices.length), 1)[0]);
+    }
+
+    round = {
+      catKey: pick.key,
+      word: pick.entry.w,
+      hint: pick.entry.h,
+      similar: pick.entry.s,
+      imposters,
+      idx: 0,
+      seen: players.map(() => false),
+      starter: players[Math.floor(Math.random() * n)]
+    };
+
+    requestWakeLock();
+    renderPassCard();
+    showScreen("reveal");
+  }
+
+  $("btn-start").addEventListener("click", () => {
+    const err = validateSetup();
+    if (err) {
+      setError(err);
+      vibrate(60);
+      return;
+    }
+    setError("");
+    startRound();
+  });
+
+  /* ---------------- reveal (pass the phone) ---------------- */
+
+  const revealCard = $("reveal-card");
+  const cardFront = revealCard.querySelector(".card-front");
+  const cardBack = revealCard.querySelector(".card-back");
+  const btnNext = $("btn-next");
+
+  function renderPassCard() {
+    const i = round.idx;
+    const name = players[i];
+    for (let c = 0; c < CARD_COLORS; c++) revealCard.classList.remove("c" + c);
+    revealCard.classList.add("c" + (i % CARD_COLORS));
+    // retrigger card entrance
+    revealCard.style.animation = "none";
+    void revealCard.offsetWidth;
+    revealCard.style.animation = "";
+
+    $("rc-name").textContent = name;
+    $("rc-name-back").textContent = name;
+    $("rc-secret").innerHTML = buildSecretHTML(i);
+    hideSecret();
+    btnNext.disabled = !round.seen[i];
+    $("btn-next-label").textContent =
+      i < players.length - 1 ? "NEXT PLAYER" : "EVERYONE'S READY";
+    $("reveal-progress").textContent = `player ${i + 1} of ${players.length}`;
+  }
+
+  function escapeHTML(s) {
+    return s.replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+
+  function buildSecretHTML(playerIdx) {
+    const isImposter = round.imposters.includes(playerIdx);
+    if (!isImposter) {
+      return `<div class="word-pill">${escapeHTML(round.word)}</div>`;
+    }
+    if (settings.mode === "undercover") {
+      // looks exactly like a crew card — just a different word
+      return `<div class="word-pill">${escapeHTML(round.similar)}</div>`;
+    }
+    const hint = settings.mode === "classic"
+      ? `<span class="ip-hint">Hint: ${escapeHTML(round.hint)}</span>`
+      : `<span class="ip-task">Blend in. Don't get caught.</span>`;
+    return `<div class="imposter-pill"><span class="ip-title">You are the imposter!</span>${hint}</div>`;
+  }
+
+  function showSecret() {
+    cardFront.classList.add("hidden");
+    cardBack.classList.remove("hidden");
+    if (!round.seen[round.idx]) {
+      round.seen[round.idx] = true;
+      btnNext.disabled = false;
+    }
+    vibrate(25);
+  }
+  function hideSecret() {
+    cardBack.classList.add("hidden");
+    cardFront.classList.remove("hidden");
+  }
+
+  let holdTimer = null;
+  revealCard.addEventListener("pointerdown", (e) => {
+    if (!round || screens.reveal.classList.contains("hidden")) return;
+    e.preventDefault();
+    try { revealCard.setPointerCapture(e.pointerId); } catch (_) {}
+    revealCard.classList.add("holding");
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(showSecret, HOLD_MS);
+  });
+  function endHold() {
+    revealCard.classList.remove("holding");
+    clearTimeout(holdTimer);
+    if (round) hideSecret();
+  }
+  revealCard.addEventListener("pointerup", endHold);
+  revealCard.addEventListener("pointercancel", endHold);
+  revealCard.addEventListener("contextmenu", (e) => e.preventDefault());
+  revealCard.addEventListener("dragstart", (e) => e.preventDefault());
+
+  btnNext.addEventListener("click", () => {
+    if (!round || !round.seen[round.idx]) return;
+    if (round.idx < players.length - 1) {
+      round.idx += 1;
+      renderPassCard();
+    } else {
+      goDiscuss();
+    }
+  });
+
+  /* ---------------- discuss ---------------- */
+
+  let drumrollHandle = null;
+
+  function goDiscuss() {
+    showScreen("discuss");
+    const nameEl = $("starter-name");
+    const sub = $("discuss-sub");
+    sub.textContent = "describe the word — don't say it!";
+
+    // drumroll: cycle through names, then land on the starter
+    nameEl.classList.remove("landed");
+    nameEl.classList.add("rolling");
+    let tick = 0;
+    clearInterval(drumrollHandle);
+    drumrollHandle = setInterval(() => {
+      nameEl.textContent = players[tick % players.length];
+      tick += 1;
+    }, 90);
+    setTimeout(() => {
+      clearInterval(drumrollHandle);
+      nameEl.classList.remove("rolling");
+      nameEl.textContent = round.starter;
+      nameEl.classList.add("landed");
+      vibrate([30, 40, 80]);
+    }, 1500);
+
+    setupTimer();
+  }
+
+  function setupTimer() {
+    stopTimer();
+    const box = $("timer-box");
+    if (!settings.timer) {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    timerState = { remaining: settings.timer * 60, paused: false, handle: null };
+    updateTimerDisplay();
+    $("timer-toggle").textContent = "PAUSE";
+    timerState.handle = setInterval(() => {
+      if (timerState.paused) return;
+      timerState.remaining -= 1;
+      updateTimerDisplay();
+      if (timerState.remaining <= 0) {
+        clearInterval(timerState.handle);
+        $("discuss-sub").textContent = "TIME'S UP — vote now!";
+        vibrate([120, 60, 120, 60, 240]);
+      }
+    }, 1000);
+  }
+
+  function updateTimerDisplay() {
+    const t = Math.max(0, timerState.remaining);
+    const m = Math.floor(t / 60);
+    const s = String(t % 60).padStart(2, "0");
+    const el = $("timer-display");
+    el.textContent = `${m}:${s}`;
+    el.classList.toggle("urgent", t <= 30);
+  }
+
+  function stopTimer() {
+    if (timerState && timerState.handle) clearInterval(timerState.handle);
+    timerState = null;
+  }
+
+  $("timer-toggle").addEventListener("click", () => {
+    if (!timerState) return;
+    timerState.paused = !timerState.paused;
+    $("timer-toggle").textContent = timerState.paused ? "RESUME" : "PAUSE";
+  });
+
+  /* ---------------- results ---------------- */
+
+  let verdictGiven = false;
+
+  $("btn-to-results").addEventListener("click", () => {
+    askModal("Reveal the imposter?", "This ends the round for everyone.", "Reveal!", goResults);
+  });
+
+  function goResults() {
+    stopTimer();
+    clearInterval(drumrollHandle);
+    verdictGiven = false;
+
+    const impNames = round.imposters.map((i) => players[i]);
+    $("results-kicker").textContent =
+      impNames.length > 1 ? "THE IMPOSTERS WERE" : "THE IMPOSTER WAS";
+    $("results-imposters").textContent = impNames.join(" & ");
+    $("results-word").textContent = round.word;
+
+    const decoyBox = $("results-decoy-box");
+    if (settings.mode === "undercover") {
+      decoyBox.classList.remove("hidden");
+      $("results-decoy").textContent = round.similar;
+    } else {
+      decoyBox.classList.add("hidden");
+    }
+
+    const cat = WORD_DB[round.catKey];
+    $("results-cat").textContent =
+      settings.mode === "classic"
+        ? `${cat.emoji} ${cat.name} · the hint was “${round.hint}”`
+        : `${cat.emoji} ${cat.name}`;
+
+    const crewBtn = $("btn-crew-won");
+    const impBtn = $("btn-imp-won");
+    [crewBtn, impBtn].forEach((b) => b.classList.remove("chosen", "faded"));
+
+    showScreen("results");
+    vibrate([20, 30, 60]);
+  }
+
+  function giveVerdict(winner) {
+    if (verdictGiven) return;
+    verdictGiven = true;
+    if (winner === "crew") score.crew += 1;
+    else score.imp += 1;
+    save(LS.score, score);
+    renderScore();
+    $("btn-crew-won").classList.add(winner === "crew" ? "chosen" : "faded");
+    $("btn-imp-won").classList.add(winner === "imp" ? "chosen" : "faded");
+    vibrate(30);
+  }
+  $("btn-crew-won").addEventListener("click", () => giveVerdict("crew"));
+  $("btn-imp-won").addEventListener("click", () => giveVerdict("imp"));
+
+  $("btn-play-again").addEventListener("click", () => startRound());
+  $("btn-new-setup").addEventListener("click", backToSetup);
+  $("btn-close-results").addEventListener("click", backToSetup);
+
+  /* ---------------- abort / navigation ---------------- */
+
+  function backToSetup() {
+    stopTimer();
+    clearInterval(drumrollHandle);
+    round = null;
+    releaseWakeLock();
+    renderPlayers();
+    renderScore();
+    showScreen("setup");
+  }
+
+  $("btn-abort-reveal").addEventListener("click", () => {
+    askModal("Quit this round?", "The word will be thrown away.", "Yes, quit", backToSetup);
+  });
+  $("btn-abort-discuss").addEventListener("click", () => {
+    askModal("Quit this round?", "Nobody gets revealed and nobody scores.", "Yes, quit", backToSetup);
+  });
+
+  /* ---------------- wake lock ---------------- */
+
+  async function requestWakeLock() {
+    if (!("wakeLock" in navigator)) return;
+    try { wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
+  }
+  function releaseWakeLock() {
+    if (wakeLock) { try { wakeLock.release(); } catch (_) {} wakeLock = null; }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && round) requestWakeLock();
+  });
+
+  /* ---------------- boot ---------------- */
+
+  renderPlayers();
+  renderModes();
+  renderImposterSeg();
+  renderTimerSeg();
+  renderCats();
+  renderScore();
+
+  if ("serviceWorker" in navigator &&
+      (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    });
+  }
+
+  // hooks for automated tests
+  window.__IW = {
+    pickWord,
+    getRound: () => round,
+    getSettings: () => settings,
+    getPlayers: () => players.slice(),
+    getScore: () => Object.assign({}, score)
+  };
+})();

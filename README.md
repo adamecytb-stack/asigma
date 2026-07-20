@@ -1,0 +1,58 @@
+# Imposter?! 🕵️
+
+A mobile pass-the-phone party game. Everyone secretly gets the same word — except the
+imposter. Talk about the word without saying it, figure out who's faking, and vote them
+out before they blend in.
+
+**No install, no accounts, no server.** It's a single static web page that runs entirely
+on your phone.
+
+## How to play
+
+1. **Setup** — add everyone's name, pick one or more word categories, and choose a mode:
+   - 🕵️ **Classic** — the imposter is told they're the imposter and gets a small hint
+     (e.g. the word is *Bacon*, the hint is *"meat"*).
+   - 🕳️ **No Hint** — the imposter knows they're the imposter but gets nothing else.
+   - 🎭 **Undercover** — nobody is told anything. The imposter just receives a *similar*
+     word (crew sees *Pizza*, imposter sees *Lasagna*) and has no idea they're the odd
+     one out.
+2. **Pass the phone** — each player in turn **holds down the card** to secretly peek at
+   their word, releases to hide it, and passes the phone on.
+3. **Discuss** — the app announces a random player to speak first. Go around describing
+   the word without saying it. Imposter: bluff. Everyone else: sniff out the fake.
+4. **Reveal** — when you're ready to accuse, hit *Reveal Imposter*, then log who won to
+   keep a running score.
+
+### Extras
+
+- **1, 2, or "?" imposters** — with 5+ players you can have two imposters, or `?` mode
+  where nobody knows if there are one or two.
+- **Discussion timer** — optional 3/5/8-minute countdown with a panic-red finish.
+- **No repeats** — played words are remembered on your phone; a word can't come back
+  until you've exhausted every word in your selected categories (750+ words across 18
+  categories).
+- **Screen wake lock** — the phone won't fall asleep mid-round.
+- Player names, settings, and the scoreboard persist between visits.
+
+## Running it
+
+Any static hosting works:
+
+- **GitHub Pages**: repo → *Settings* → *Pages* → deploy from the `main` branch (root).
+  Then open the URL on your phone and "Add to Home Screen" for a full-screen app feel.
+- **Locally**: `python3 -m http.server` in the repo root, then visit
+  `http://localhost:8000`.
+
+Everything (including the word database) ships in the page, and a service worker caches
+it, so after the first load it works offline.
+
+## Project layout
+
+```
+index.html      all screens (setup / reveal / discuss / results)
+css/style.css   sticker-style mobile UI
+js/words.js     word database: 18 categories × 40+ entries {word, hint, similar}
+js/app.js       game state machine
+sw.js           offline cache
+manifest.json   PWA manifest
+```
