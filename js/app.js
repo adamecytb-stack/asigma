@@ -66,8 +66,9 @@
   ];
 
   const CARD_COLORS = 6;
-  const HOLD_MS = 350;
+  const HOLD_MS = 250;
   const MAX_PLAYERS = 12;
+  const CONFETTI_COLORS = ["#ffd93b", "#3fe8ee", "#ff9fd0", "#8ee87c", "#ffb057", "#c9a6ff", "#d8f43c", "#e8332a"];
 
   let players = load(LS.players, ["Player 1", "Player 2", "Player 3"]);
   let settings = Object.assign(
@@ -79,7 +80,7 @@
   if (!settings.cats.length) settings.cats = ["food"];
   let score = load(LS.score, { crew: 0, imp: 0 });
 
-  let round = null;      // { catKey, word, hint, similar, imposters:[], idx, seen:[], starter }
+  let round = null;      // { catKey, word, hint, hardHint, similar, imposters:[], idx, seen:[], starter }
   let timerState = null; // { remaining, paused, handle }
   let wakeLock = null;
 
@@ -96,18 +97,40 @@
   function showScreen(name) {
     Object.entries(screens).forEach(([key, el]) => {
       el.classList.toggle("hidden", key !== name);
-      if (key === name) {
-        // retrigger the entrance animation
-        el.style.animation = "none";
-        void el.offsetWidth;
-        el.style.animation = "";
-      }
     });
     window.scrollTo(0, 0);
   }
 
   function vibrate(pattern) {
     if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch (_) {} }
+  }
+
+  function escapeHTML(s) {
+    return s.replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+
+  /* confetti burst inside a screen (host must be position:relative) */
+  function confettiBurst(host, topPercent, count) {
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < count; i++) {
+      const p = document.createElement("i");
+      p.className = "confetti";
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 80 + Math.random() * 160;
+      p.style.setProperty("--dx", Math.cos(angle) * dist + "px");
+      p.style.setProperty("--dy", Math.sin(angle) * dist - 70 + "px");
+      p.style.setProperty("--rot", (Math.random() * 720 - 360) + "deg");
+      p.style.background = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+      p.style.left = 30 + Math.random() * 40 + "%";
+      p.style.top = topPercent + "%";
+      p.style.animationDelay = Math.random() * 80 + "ms";
+      if (Math.random() < .4) { p.style.borderRadius = "50%"; p.style.height = "9px"; }
+      frag.appendChild(p);
+    }
+    host.appendChild(frag);
+    setTimeout(() => host.querySelectorAll(".confetti").forEach((el) => el.remove()), 1200);
   }
 
   /* ---------------- modal ---------------- */
@@ -120,25 +143,33 @@
     $("modal-text").textContent = text;
     $("modal-ok").textContent = okLabel;
     modalOkHandler = onOk;
-    modal.classList.remove("hidden");
+    modal.classList.remove("closing", "hidden");
   }
-  $("modal-cancel").addEventListener("click", () => modal.classList.add("hidden"));
+  function hideModal() {
+    if (modal.classList.contains("hidden")) return;
+    modal.classList.add("closing");
+    setTimeout(() => {
+      modal.classList.add("hidden");
+      modal.classList.remove("closing");
+    }, 150);
+  }
+  $("modal-cancel").addEventListener("click", hideModal);
   $("modal-ok").addEventListener("click", () => {
-    modal.classList.add("hidden");
+    hideModal();
     if (modalOkHandler) modalOkHandler();
   });
   modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.classList.add("hidden");
+    if (e.target === modal) hideModal();
   });
 
   /* ---------------- setup: players ---------------- */
 
-  function renderPlayers() {
+  function renderPlayers(animateIdx) {
     const list = $("player-list");
     list.innerHTML = "";
     players.forEach((name, i) => {
       const row = document.createElement("div");
-      row.className = "player-row";
+      row.className = "player-row" + (i === animateIdx ? " row-in" : "");
       const dot = document.createElement("span");
       dot.className = "player-dot";
       dot.style.background = `var(--c${i % CARD_COLORS})`;
@@ -157,15 +188,18 @@
       btn.textContent = "×";
       btn.setAttribute("aria-label", `Remove ${name}`);
       btn.addEventListener("click", () => {
-        players.splice(i, 1);
-        save(LS.players, players);
-        renderPlayers();
+        row.classList.add("bye");
+        setTimeout(() => {
+          players.splice(i, 1);
+          save(LS.players, players);
+          renderPlayers();
+          updateImposterSeg();
+        }, 150);
       });
       row.append(dot, input, btn);
       list.appendChild(row);
     });
     $("player-count").textContent = `${players.length}/${MAX_PLAYERS} · min 3`;
-    renderImposterSeg();
   }
 
   $("player-form").addEventListener("submit", (e) => {
@@ -180,13 +214,14 @@
     players.push(name);
     save(LS.players, players);
     input.value = "";
-    renderPlayers();
+    renderPlayers(players.length - 1);
+    updateImposterSeg();
     setError("");
   });
 
   /* ---------------- setup: modes / segments / categories ---------------- */
 
-  function renderModes() {
+  function buildModes() {
     const list = $("mode-list");
     list.innerHTML = "";
     MODES.forEach((m) => {
@@ -198,43 +233,57 @@
         `<span class="mode-emoji">${m.emoji}</span>` +
         `<span class="mode-text"><b>${m.title}</b><span>${m.desc}</span></span>`;
       btn.addEventListener("click", () => {
+        if (settings.mode === m.id) return;
         settings.mode = m.id;
         save(LS.settings, settings);
-        renderModes();
+        list.querySelectorAll(".mode-card").forEach((b) =>
+          b.classList.toggle("selected", b.dataset.mode === m.id));
+        vibrate(10);
       });
       list.appendChild(btn);
     });
   }
 
-  function renderImposterSeg() {
+  function buildImposterSeg() {
     const row = $("seg-imposters");
     row.innerHTML = "";
-    const enough = players.length >= 5;
-    if (!enough && settings.imposters !== "1") {
-      settings.imposters = "1";
-      save(LS.settings, settings);
-    }
     IMPOSTER_OPTS.forEach((opt) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "seg-btn" + (settings.imposters === opt.id ? " selected" : "");
+      btn.className = "seg-btn";
+      btn.dataset.opt = opt.id;
       btn.textContent = opt.label;
-      btn.disabled = opt.id !== "1" && !enough;
       btn.addEventListener("click", () => {
         settings.imposters = opt.id;
         save(LS.settings, settings);
-        renderImposterSeg();
+        updateImposterSeg();
+        vibrate(10);
       });
       row.appendChild(btn);
     });
     const note = document.createElement("span");
     note.className = "seg-note";
-    const current = IMPOSTER_OPTS.find((o) => o.id === settings.imposters);
-    note.textContent = enough ? current.note : "add 5+ players to unlock more imposters";
+    note.id = "imposter-note";
     row.appendChild(note);
+    updateImposterSeg();
   }
 
-  function renderTimerSeg() {
+  function updateImposterSeg() {
+    const enough = players.length >= 5;
+    if (!enough && settings.imposters !== "1") {
+      settings.imposters = "1";
+      save(LS.settings, settings);
+    }
+    document.querySelectorAll("#seg-imposters .seg-btn").forEach((btn) => {
+      btn.disabled = btn.dataset.opt !== "1" && !enough;
+      btn.classList.toggle("selected", settings.imposters === btn.dataset.opt);
+    });
+    const current = IMPOSTER_OPTS.find((o) => o.id === settings.imposters);
+    $("imposter-note").textContent =
+      enough ? current.note : "add 5+ players to unlock more imposters";
+  }
+
+  function buildTimerSeg() {
     const row = $("seg-timer");
     row.innerHTML = "";
     TIMER_OPTS.forEach((opt) => {
@@ -245,13 +294,15 @@
       btn.addEventListener("click", () => {
         settings.timer = opt.id;
         save(LS.settings, settings);
-        renderTimerSeg();
+        row.querySelectorAll(".seg-btn").forEach((b, i) =>
+          b.classList.toggle("selected", TIMER_OPTS[i].id === opt.id));
+        vibrate(10);
       });
       row.appendChild(btn);
     });
   }
 
-  function renderCats() {
+  function buildCats() {
     const grid = $("cat-grid");
     grid.innerHTML = "";
     Object.entries(WORD_DB).forEach(([key, cat]) => {
@@ -265,7 +316,10 @@
         if (i >= 0) settings.cats.splice(i, 1);
         else settings.cats.push(key);
         save(LS.settings, settings);
-        renderCats();
+        btn.classList.toggle("selected", i < 0);
+        updatePoolSize();
+        updateCatsAllBtn();
+        vibrate(10);
       });
       grid.appendChild(btn);
     });
@@ -291,17 +345,26 @@
     const allSelected = all.every((k) => settings.cats.includes(k));
     settings.cats = allSelected ? [] : all.slice();
     save(LS.settings, settings);
-    renderCats();
+    document.querySelectorAll("#cat-grid .cat-chip").forEach((chip) =>
+      chip.classList.toggle("selected", !allSelected));
+    updatePoolSize();
+    updateCatsAllBtn();
   });
 
   /* ---------------- scoreboard ---------------- */
 
-  function renderScore() {
+  function renderScore(bumped) {
     const board = $("scoreboard");
     const any = score.crew > 0 || score.imp > 0;
     board.classList.toggle("hidden", !any);
     $("score-crew").textContent = score.crew;
     $("score-imp").textContent = score.imp;
+    if (bumped) {
+      const el = $(bumped === "crew" ? "score-crew" : "score-imp");
+      el.classList.remove("bump");
+      void el.offsetWidth;
+      el.classList.add("bump");
+    }
   }
   $("score-reset").addEventListener("click", () => {
     score = { crew: 0, imp: 0 };
@@ -338,7 +401,13 @@
   /* ---------------- round lifecycle ---------------- */
 
   function setError(msg) {
-    $("setup-error").textContent = msg;
+    const el = $("setup-error");
+    el.textContent = msg;
+    el.classList.remove("shake");
+    if (msg) {
+      void el.offsetWidth;
+      el.classList.add("shake");
+    }
   }
 
   function validateSetup() {
@@ -399,8 +468,6 @@
   /* ---------------- reveal (pass the phone) ---------------- */
 
   const revealCard = $("reveal-card");
-  const cardFront = revealCard.querySelector(".card-front");
-  const cardBack = revealCard.querySelector(".card-back");
   const btnNext = $("btn-next");
 
   function renderPassCard() {
@@ -408,25 +475,25 @@
     const name = players[i];
     for (let c = 0; c < CARD_COLORS; c++) revealCard.classList.remove("c" + c);
     revealCard.classList.add("c" + (i % CARD_COLORS));
-    // retrigger card entrance
-    revealCard.style.animation = "none";
+    revealCard.classList.remove("revealed", "holding");
+    btnNext.classList.remove("armed");
+
+    // retrigger the deal-in animation (card + staggered contents)
+    revealCard.classList.remove("dealt");
     void revealCard.offsetWidth;
-    revealCard.style.animation = "";
+    revealCard.classList.add("dealt");
 
     $("rc-name").textContent = name;
     $("rc-name-back").textContent = name;
     $("rc-secret").innerHTML = buildSecretHTML(i);
-    hideSecret();
     btnNext.disabled = !round.seen[i];
     $("btn-next-label").textContent =
       i < players.length - 1 ? "NEXT PLAYER" : "EVERYONE'S READY";
-    $("reveal-progress").textContent = `player ${i + 1} of ${players.length}`;
-  }
-
-  function escapeHTML(s) {
-    return s.replace(/[&<>"']/g, (ch) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    }[ch]));
+    $("reveal-progress").innerHTML =
+      players.map((_, k) =>
+        `<span class="dot${k < i ? " done" : k === i ? " now" : ""}"></span>`
+      ).join("") +
+      `<em>${i + 1} / ${players.length}</em>`;
   }
 
   function buildSecretHTML(playerIdx) {
@@ -448,17 +515,16 @@
   }
 
   function showSecret() {
-    cardFront.classList.add("hidden");
-    cardBack.classList.remove("hidden");
+    revealCard.classList.add("revealed");
     if (!round.seen[round.idx]) {
       round.seen[round.idx] = true;
       btnNext.disabled = false;
+      btnNext.classList.add("armed");
     }
     vibrate(25);
   }
   function hideSecret() {
-    cardBack.classList.add("hidden");
-    cardFront.classList.remove("hidden");
+    revealCard.classList.remove("revealed");
   }
 
   let holdTimer = null;
@@ -499,6 +565,7 @@
     const nameEl = $("starter-name");
     const sub = $("discuss-sub");
     sub.textContent = "describe the word — don't say it!";
+    sub.classList.remove("timeup");
 
     // drumroll: cycle through names, then land on the starter
     nameEl.classList.remove("landed");
@@ -514,6 +581,7 @@
       nameEl.classList.remove("rolling");
       nameEl.textContent = round.starter;
       nameEl.classList.add("landed");
+      confettiBurst(screens.discuss, 22, 30);
       vibrate([30, 40, 80]);
     }, 1500);
 
@@ -537,7 +605,9 @@
       updateTimerDisplay();
       if (timerState.remaining <= 0) {
         clearInterval(timerState.handle);
-        $("discuss-sub").textContent = "TIME'S UP — vote now!";
+        const sub = $("discuss-sub");
+        sub.textContent = "TIME'S UP — vote now!";
+        sub.classList.add("timeup");
         vibrate([120, 60, 120, 60, 240]);
       }
     }, 1000);
@@ -603,6 +673,7 @@
     [crewBtn, impBtn].forEach((b) => b.classList.remove("chosen", "faded"));
 
     showScreen("results");
+    setTimeout(() => confettiBurst(screens.results, 18, 26), 250);
     vibrate([20, 30, 60]);
   }
 
@@ -612,7 +683,7 @@
     if (winner === "crew") score.crew += 1;
     else score.imp += 1;
     save(LS.score, score);
-    renderScore();
+    renderScore(winner);
     $("btn-crew-won").classList.add(winner === "crew" ? "chosen" : "faded");
     $("btn-imp-won").classList.add(winner === "imp" ? "chosen" : "faded");
     vibrate(30);
@@ -632,6 +703,7 @@
     round = null;
     releaseWakeLock();
     renderPlayers();
+    updateImposterSeg();
     renderScore();
     showScreen("setup");
   }
@@ -659,10 +731,10 @@
   /* ---------------- boot ---------------- */
 
   renderPlayers();
-  renderModes();
-  renderImposterSeg();
-  renderTimerSeg();
-  renderCats();
+  buildModes();
+  buildImposterSeg();
+  buildTimerSeg();
+  buildCats();
   renderScore();
 
   if ("serviceWorker" in navigator &&
