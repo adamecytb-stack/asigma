@@ -1,10 +1,11 @@
 /* Imposter?! — offline cache */
-const CACHE = "imposter-v1";
+const CACHE = "imposter-v2";
 const ASSETS = [
   "./",
   "index.html",
   "css/style.css",
   "js/words.js",
+  "js/songs.js",
   "js/app.js",
   "manifest.json",
   "assets/icon.svg",

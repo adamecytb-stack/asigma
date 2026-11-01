@@ -25,6 +25,21 @@ on your phone.
 4. **Reveal** — when you're ready to accuse, hit *Reveal Imposter*, then log who won to
    keep a running score.
 
+### 🎵 SONGS game
+
+Flip the switch at the top of setup from **WORDS** to **SONGS** for a music version:
+
+- Everyone except the imposter sees a broad **theme**, like *GTA*, *Heartbreak*, *The gym*,
+  *Driving at night* or *Emo phase*.
+- Go around the circle, and each player plays a song that fits the theme on Spotify (or wherever).
+- **Hint Song** mode: the imposter gets one example song as a hint (theme *GTA* → hint
+  *"Still D.R.E. — Dr. Dre"*) and has to guess the vibe and pick a song that blends in.
+- **No Hint** mode: the imposter gets nothing.
+- **Undercover** mode: the imposter gets a different theme from the same category and isn't told.
+- 148 themes in 8 categories (Games/Movies/TV, Moods, Places, Situations, Eras & Genres,
+  Characters, Holidays, 🌶️ 18+). Turn categories on and off. Themes don't repeat until all have been played.
+- Players, imposter count, timer and score are shared with the WORDS game.
+
 ### Extras
 
 - **1, 2, or "?" imposters** — with 5+ players you can have two imposters, or `?` mode
@@ -54,6 +69,7 @@ it, so after the first load it works offline.
 index.html      all screens (setup / reveal / discuss / results)
 css/style.css   sticker-style mobile UI
 js/words.js     word database: 18 categories × 40+ entries {word, easy hint, hard hint, similar}
+js/songs.js     song-theme database: 8 categories, 148 themes {theme, example hint songs}
 js/app.js       game state machine
 sw.js           offline cache
 manifest.json   PWA manifest

@@ -25,7 +25,11 @@
     <section id="screen-setup" class="screen">
       <header class="app-header">
         <div class="logo-chip" id="logo-home">IMPOSTER<span class="logo-q">?!</span></div>
-        <p class="tagline">the pass-the-phone party game</p>
+        <p class="tagline" id="tagline">the pass-the-phone party game</p>
+        <div class="game-switch" id="game-switch" role="group" aria-label="Choose game">
+          <button type="button" data-game="words"><span aria-hidden="true">🕵️</span> WORDS</button>
+          <button type="button" data-game="songs"><span aria-hidden="true">🎵</span> SONGS</button>
+        </div>
         <div id="scoreboard" class="scoreboard hidden">
           <span class="score-part">CREW <b id="score-crew">0</b></span>
           <span class="score-dash">—</span>
@@ -56,7 +60,7 @@
       </div>
 
       <div class="panel">
-        <h2 class="panel-title">Categories
+        <h2 class="panel-title"><span id="cats-title">Categories</span>
           <button id="cats-all" type="button" class="chip-btn">SELECT ALL</button>
         </h2>
         <div id="cat-grid" class="cat-grid"></div>
@@ -81,7 +85,7 @@
       <div id="reveal-card" class="reveal-card">
         <div class="card-face card-front">
           <h2 class="card-name" id="rc-name">PLAYER 1</h2>
-          <p class="card-warn">Do not tell the word to other players.</p>
+          <p class="card-warn" id="rc-warn">Do not tell the word to other players.</p>
           <div class="hold-zone">
             <svg class="hand-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M9 11.24V7.5C9 6.12 10.12 5 11.5 5S14 6.12 14 7.5v3.74c1.21-.81 2-2.18 2-3.74C16 5.01 13.99 3 11.5 3S7 5.01 7 7.5c0 1.56.79 2.93 2 3.74zm9.84 4.63l-4.54-2.26c-.17-.07-.35-.11-.54-.11H13v-6c0-.83-.67-1.5-1.5-1.5S10 6.67 10 7.5v10.74l-3.43-.72c-.08-.01-.15-.03-.24-.03-.31 0-.59.13-.79.33l-.79.8 4.94 4.94c.27.27.65.44 1.06.44h6.79c.75 0 1.33-.55 1.44-1.28l.75-5.27c.01-.07.02-.14.02-.2 0-.62-.38-1.16-.91-1.38z"/>
@@ -110,7 +114,7 @@
       </header>
 
       <div class="discuss-card">
-        <p class="discuss-kicker">FIRST TO SPEAK</p>
+        <p class="discuss-kicker" id="discuss-kicker">FIRST TO SPEAK</p>
         <h2 id="starter-name" class="starter-name">?</h2>
         <p class="discuss-sub" id="discuss-sub">describe the word — don't say it!</p>
       </div>
@@ -138,7 +142,7 @@
         <h2 class="results-imposters" id="results-imposters">?</h2>
         <div class="results-word-row">
           <div class="results-word">
-            <span class="rw-label">the word</span>
+            <span class="rw-label" id="results-word-label">the word</span>
             <span class="rw-value" id="results-word">?</span>
           </div>
           <div class="results-word alt hidden" id="results-decoy-box">
@@ -176,6 +180,7 @@
   </div>
 
   <script src="js/words.js"></script>
+  <script src="js/songs.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

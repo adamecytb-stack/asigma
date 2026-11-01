@@ -8,6 +8,7 @@
     players: "iw_players",
     settings: "iw_settings",
     used: "iw_used_words",
+    usedSongs: "iw_used_songs",
     score: "iw_score"
   };
 
@@ -52,6 +53,32 @@
     }
   ];
 
+  const SONG_MODES = [
+    {
+      id: "hint",
+      emoji: "🎵",
+      title: "Hint Song",
+      desc: "Everyone gets the theme. The imposter knows they're the imposter and gets one song that fits it."
+    },
+    {
+      id: "nohint",
+      emoji: "🕳️",
+      title: "No Hint",
+      desc: "The imposter gets nothing. Listen to the first few songs and pray."
+    },
+    {
+      id: "undercover",
+      emoji: "🎭",
+      title: "Undercover",
+      desc: "Nobody is told they're the imposter — they just get a different theme from the same category."
+    }
+  ];
+
+  const GAMES = {
+    words: { tagline: "the pass-the-phone party game", catsTitle: "Categories", unit: "words" },
+    songs: { tagline: "pick a song · spot the fake", catsTitle: "Theme categories", unit: "themes" }
+  };
+
   const IMPOSTER_OPTS = [
     { id: "1", label: "1", note: "one imposter" },
     { id: "2", label: "2", note: "two imposters (5+ players)" },
@@ -72,15 +99,40 @@
 
   let players = load(LS.players, ["Player 1", "Player 2", "Player 3"]);
   let settings = Object.assign(
-    { mode: "classic", cats: ["food", "objects", "animals"], imposters: "1", timer: 0 },
+    {
+      game: "words",
+      mode: "classic", cats: ["food", "objects", "animals"],
+      songMode: "hint", songCats: Object.keys(SONG_DB),
+      imposters: "1", timer: 0
+    },
     load(LS.settings, {})
   );
   // drop categories that no longer exist in the DB
   settings.cats = settings.cats.filter((c) => WORD_DB[c]);
   if (!settings.cats.length) settings.cats = ["food"];
+  settings.songCats = settings.songCats.filter((c) => SONG_DB[c]);
+  if (!settings.songCats.length) settings.songCats = Object.keys(SONG_DB);
+  if (!GAMES[settings.game]) settings.game = "words";
+
+  /* the two games share players / imposters / timer, but each has its own
+     modes, categories and database */
+  const isSongs = () => settings.game === "songs";
+  const activeDB = () => (isSongs() ? SONG_DB : WORD_DB);
+  const listOf = (cat) => cat.words || cat.themes;
+  const activeModes = () => (isSongs() ? SONG_MODES : MODES);
+  const getMode = () => (isSongs() ? settings.songMode : settings.mode);
+  function setMode(id) {
+    if (isSongs()) settings.songMode = id;
+    else settings.mode = id;
+  }
+  const getCats = () => (isSongs() ? settings.songCats : settings.cats);
+  function setCats(cats) {
+    if (isSongs()) settings.songCats = cats;
+    else settings.cats = cats;
+  }
   let score = load(LS.score, { crew: 0, imp: 0 });
 
-  let round = null;      // { catKey, word, hint, hardHint, similar, imposters:[], idx, seen:[], starter }
+  let round = null;      // { game, mode, catKey, word, hint, hardHint, similar, imposters:[], idx, seen:[], starter }
   let timerState = null; // { remaining, paused, handle }
   let wakeLock = null;
 
@@ -224,17 +276,17 @@
   function buildModes() {
     const list = $("mode-list");
     list.innerHTML = "";
-    MODES.forEach((m) => {
+    activeModes().forEach((m) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "mode-card" + (settings.mode === m.id ? " selected" : "");
+      btn.className = "mode-card" + (getMode() === m.id ? " selected" : "");
       btn.dataset.mode = m.id;
       btn.innerHTML =
         `<span class="mode-emoji">${m.emoji}</span>` +
         `<span class="mode-text"><b>${m.title}</b><span>${m.desc}</span></span>`;
       btn.addEventListener("click", () => {
-        if (settings.mode === m.id) return;
-        settings.mode = m.id;
+        if (getMode() === m.id) return;
+        setMode(m.id);
         save(LS.settings, settings);
         list.querySelectorAll(".mode-card").forEach((b) =>
           b.classList.toggle("selected", b.dataset.mode === m.id));
@@ -305,16 +357,17 @@
   function buildCats() {
     const grid = $("cat-grid");
     grid.innerHTML = "";
-    Object.entries(WORD_DB).forEach(([key, cat]) => {
+    Object.entries(activeDB()).forEach(([key, cat]) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "cat-chip" + (settings.cats.includes(key) ? " selected" : "");
+      btn.className = "cat-chip" + (getCats().includes(key) ? " selected" : "");
       btn.dataset.cat = key;
       btn.innerHTML = `<span class="cat-emoji">${cat.emoji}</span><span>${cat.name}</span>`;
       btn.addEventListener("click", () => {
-        const i = settings.cats.indexOf(key);
-        if (i >= 0) settings.cats.splice(i, 1);
-        else settings.cats.push(key);
+        const cats = getCats();
+        const i = cats.indexOf(key);
+        if (i >= 0) cats.splice(i, 1);
+        else cats.push(key);
         save(LS.settings, settings);
         btn.classList.toggle("selected", i < 0);
         updatePoolSize();
@@ -328,27 +381,52 @@
   }
 
   function updatePoolSize() {
-    const n = settings.cats.reduce((sum, key) => sum + WORD_DB[key].words.length, 0);
+    const db = activeDB();
+    const n = getCats().reduce((sum, key) => sum + listOf(db[key]).length, 0);
     $("pool-size").textContent = n
-      ? `${n} words in play — no repeats until they're all used`
+      ? `${n} ${GAMES[settings.game].unit} in play — no repeats until they're all used`
       : "pick at least one category";
   }
 
   function updateCatsAllBtn() {
-    const all = Object.keys(WORD_DB);
-    const allSelected = all.every((k) => settings.cats.includes(k));
+    const all = Object.keys(activeDB());
+    const allSelected = all.every((k) => getCats().includes(k));
     $("cats-all").textContent = allSelected ? "CLEAR ALL" : "SELECT ALL";
   }
 
   $("cats-all").addEventListener("click", () => {
-    const all = Object.keys(WORD_DB);
-    const allSelected = all.every((k) => settings.cats.includes(k));
-    settings.cats = allSelected ? [] : all.slice();
+    const all = Object.keys(activeDB());
+    const allSelected = all.every((k) => getCats().includes(k));
+    setCats(allSelected ? [] : all.slice());
     save(LS.settings, settings);
     document.querySelectorAll("#cat-grid .cat-chip").forEach((chip) =>
       chip.classList.toggle("selected", !allSelected));
     updatePoolSize();
     updateCatsAllBtn();
+  });
+
+  /* ---------------- setup: game switch (words / songs) ---------------- */
+
+  const gameSwitch = $("game-switch");
+
+  function renderGameSwitch() {
+    gameSwitch.querySelectorAll("button").forEach((b) =>
+      b.classList.toggle("selected", b.dataset.game === settings.game));
+    $("tagline").textContent = GAMES[settings.game].tagline;
+    $("cats-title").textContent = GAMES[settings.game].catsTitle;
+  }
+
+  gameSwitch.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (settings.game === btn.dataset.game) return;
+      settings.game = btn.dataset.game;
+      save(LS.settings, settings);
+      renderGameSwitch();
+      buildModes();
+      buildCats();
+      setError("");
+      vibrate(10);
+    });
   });
 
   /* ---------------- scoreboard ---------------- */
@@ -375,13 +453,20 @@
   /* ---------------- word picking (no repeats) ---------------- */
 
   function pickWord(cats) {
-    const used = load(LS.used, {});
+    return pickFrom(WORD_DB, cats, LS.used);
+  }
+  function pickTheme(cats) {
+    return pickFrom(SONG_DB, cats, LS.usedSongs);
+  }
+
+  function pickFrom(db, cats, usedKey) {
+    const used = load(usedKey, {});
     let pool = [];
     const buildPool = () => {
       pool = [];
       cats.forEach((key) => {
         const usedSet = new Set(used[key] || []);
-        WORD_DB[key].words.forEach((entry, i) => {
+        listOf(db[key]).forEach((entry, i) => {
           if (!usedSet.has(i)) pool.push({ key, i, entry });
         });
       });
@@ -394,7 +479,7 @@
     }
     const pick = pool[Math.floor(Math.random() * pool.length)];
     used[pick.key] = (used[pick.key] || []).concat(pick.i);
-    save(LS.used, used);
+    save(usedKey, used);
     return pick;
   }
 
@@ -414,7 +499,7 @@
     const names = players.map((p) => p.trim());
     if (names.length < 3) return "You need at least 3 players";
     if (names.some((n) => !n)) return "Give every player a name";
-    if (!settings.cats.length) return "Pick at least one category";
+    if (!getCats().length) return "Pick at least one category";
     return null;
   }
 
@@ -428,7 +513,6 @@
     players = players.map((p) => p.trim());
     save(LS.players, players);
 
-    const pick = pickWord(settings.cats);
     const n = players.length;
     const count = imposterCountFor(n);
     const indices = [...Array(n).keys()];
@@ -437,17 +521,39 @@
       imposters.push(indices.splice(Math.floor(Math.random() * indices.length), 1)[0]);
     }
 
-    round = {
-      catKey: pick.key,
-      word: pick.entry.w,
-      hint: pick.entry.h,
-      hardHint: pick.entry.hh,
-      similar: pick.entry.s,
+    let content;
+    if (isSongs()) {
+      const pick = pickTheme(settings.songCats);
+      const themes = SONG_DB[pick.key].themes;
+      // undercover decoy: a different theme from the same category
+      let d = Math.floor(Math.random() * (themes.length - 1));
+      if (d >= pick.i) d += 1;
+      content = {
+        catKey: pick.key,
+        word: pick.entry.t,
+        hint: pick.entry.s[Math.floor(Math.random() * pick.entry.s.length)],
+        hardHint: null,
+        similar: themes[d].t
+      };
+    } else {
+      const pick = pickWord(settings.cats);
+      content = {
+        catKey: pick.key,
+        word: pick.entry.w,
+        hint: pick.entry.h,
+        hardHint: pick.entry.hh,
+        similar: pick.entry.s
+      };
+    }
+
+    round = Object.assign(content, {
+      game: settings.game,
+      mode: getMode(),
       imposters,
       idx: 0,
       seen: players.map(() => false),
       starter: players[Math.floor(Math.random() * n)]
-    };
+    });
 
     requestWakeLock();
     renderPassCard();
@@ -485,6 +591,9 @@
 
     $("rc-name").textContent = name;
     $("rc-name-back").textContent = name;
+    $("rc-warn").textContent = round.game === "songs"
+      ? "Don't tell anyone the theme."
+      : "Do not tell the word to other players.";
     $("rc-secret").innerHTML = buildSecretHTML(i);
     btnNext.disabled = !round.seen[i];
     $("btn-next-label").textContent =
@@ -498,19 +607,38 @@
 
   function buildSecretHTML(playerIdx) {
     const isImposter = round.imposters.includes(playerIdx);
+    if (round.game === "songs") return buildSongSecretHTML(isImposter);
     if (!isImposter) {
       return `<div class="word-pill">${escapeHTML(round.word)}</div>`;
     }
-    if (settings.mode === "undercover") {
+    if (round.mode === "undercover") {
       // looks exactly like a crew card — just a different word
       return `<div class="word-pill">${escapeHTML(round.similar)}</div>`;
     }
     const hintText =
-      settings.mode === "classic" ? round.hint :
-      settings.mode === "hardhint" ? round.hardHint : null;
+      round.mode === "classic" ? round.hint :
+      round.mode === "hardhint" ? round.hardHint : null;
     const hint = hintText
       ? `<span class="ip-hint">Hint: ${escapeHTML(hintText)}</span>`
       : `<span class="ip-task">Blend in. Don't get caught.</span>`;
+    return `<div class="imposter-pill"><span class="ip-title">You are the imposter!</span>${hint}</div>`;
+  }
+
+  /* "Title — Artist" → two lines */
+  function songHTML(song) {
+    const [title, artist] = song.split(" — ");
+    return `<span class="ip-song"><b>${escapeHTML(title)}</b>` +
+      (artist ? `<span>${escapeHTML(artist)}</span>` : "") + `</span>`;
+  }
+
+  function buildSongSecretHTML(isImposter) {
+    const themePill = (theme) =>
+      `<div class="word-pill"><span class="pill-label">the theme</span>${escapeHTML(theme)}</div>`;
+    if (!isImposter) return themePill(round.word);
+    if (round.mode === "undercover") return themePill(round.similar);
+    const hint = round.mode === "hint"
+      ? `<span class="ip-hint">Hint song:</span>${songHTML(round.hint)}`
+      : `<span class="ip-task">No hint. Listen to the others' songs and pick one that blends in.</span>`;
     return `<div class="imposter-pill"><span class="ip-title">You are the imposter!</span>${hint}</div>`;
   }
 
@@ -564,7 +692,11 @@
     showScreen("discuss");
     const nameEl = $("starter-name");
     const sub = $("discuss-sub");
-    sub.textContent = "describe the word — don't say it!";
+    const songs = round.game === "songs";
+    $("discuss-kicker").textContent = songs ? "FIRST TO PLAY A SONG" : "FIRST TO SPEAK";
+    sub.textContent = songs
+      ? "go around and play your song — don't say the theme!"
+      : "describe the word — don't say it!";
     sub.classList.remove("timeup");
 
     // drumroll: cycle through names, then land on the starter
@@ -651,21 +783,23 @@
       impNames.length > 1 ? "THE IMPOSTERS WERE" : "THE IMPOSTER WAS";
     $("results-imposters").textContent = impNames.join(" & ");
     $("results-word").textContent = round.word;
+    $("results-word-label").textContent = round.game === "songs" ? "the theme" : "the word";
 
     const decoyBox = $("results-decoy-box");
-    if (settings.mode === "undercover") {
+    if (round.mode === "undercover") {
       decoyBox.classList.remove("hidden");
       $("results-decoy").textContent = round.similar;
     } else {
       decoyBox.classList.add("hidden");
     }
 
-    const cat = WORD_DB[round.catKey];
+    const songs = round.game === "songs";
+    const cat = (songs ? SONG_DB : WORD_DB)[round.catKey];
     const usedHint =
-      settings.mode === "classic" ? round.hint :
-      settings.mode === "hardhint" ? round.hardHint : null;
+      round.mode === "classic" || round.mode === "hint" ? round.hint :
+      round.mode === "hardhint" ? round.hardHint : null;
     $("results-cat").textContent = usedHint
-      ? `${cat.emoji} ${cat.name} · the hint was “${usedHint}”`
+      ? `${cat.emoji} ${cat.name} · the hint ${songs ? "song " : ""}was “${usedHint}”`
       : `${cat.emoji} ${cat.name}`;
 
     const crewBtn = $("btn-crew-won");
@@ -731,6 +865,7 @@
   /* ---------------- boot ---------------- */
 
   renderPlayers();
+  renderGameSwitch();
   buildModes();
   buildImposterSeg();
   buildTimerSeg();
@@ -747,6 +882,7 @@
   // hooks for automated tests
   window.__IW = {
     pickWord,
+    pickTheme,
     getRound: () => round,
     getSettings: () => settings,
     getPlayers: () => players.slice(),
