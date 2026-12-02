@@ -1,5 +1,5 @@
 /* Imposter?! — offline cache */
-const CACHE = "imposter-v2";
+const CACHE = "imposter-v3";
 const ASSETS = [
   "./",
   "index.html",

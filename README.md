@@ -9,11 +9,13 @@ on your phone.
 
 ## How to play
 
-1. **Setup** — add everyone's name, pick one or more word categories, and choose a mode:
-   - 🕵️ **Classic** — the imposter is told they're the imposter and gets an easy hint
-     (e.g. the word is *Bacon*, the hint is *"meat"*).
-   - 🌶️ **Hard Hints** — same, but the hint is vague and indirect (the word is *Tokyo*,
-     the hint is *"very crowded, very polite"* — not *"Japanese capital"*).
+1. **Setup** — add everyone's name, pick one or more word categories, and choose a mode.
+   Every hint mode uses the same word, just a different hint — here's *Pizza*:
+   - 🕵️ **Classic** — easy hint that names the kind of thing: *"Italian dish"*.
+   - 🧩 **Tricky** *(new)* — a riddle-style hint that fits the word **and** 2–4 other things:
+     *"Ordered in way more often than it's cooked at home"* (pizza? sushi? Chinese takeout?).
+     It gets you close, but you can't just repeat it as your clue — you have to work out the word.
+   - 🌶️ **Hard** — one far-off association: *"Friday night"*. You'll need everyone's clues to crack it.
    - 🕳️ **No Hint** — the imposter knows they're the imposter but gets nothing else.
    - 🎭 **Undercover** — nobody is told anything. The imposter just receives a *similar*
      word (crew sees *Pizza*, imposter sees *Lasagna*) and has no idea they're the odd
@@ -46,8 +48,8 @@ Flip the switch at the top of setup from **WORDS** to **SONGS** for a music vers
   where nobody knows if there are one or two.
 - **Discussion timer** — optional 3/5/8-minute countdown with a panic-red finish.
 - **No repeats** — played words are remembered on your phone; a word can't come back
-  until you've exhausted every word in your selected categories (750+ words across 18
-  categories).
+  until you've exhausted every word in your selected categories (600+ words across 19
+  categories, including Internet & Brainrot, Life Moments, Party Time and School Life).
 - **Screen wake lock** — the phone won't fall asleep mid-round.
 - Player names, settings, and the scoreboard persist between visits.
 
@@ -67,8 +69,9 @@ it, so after the first load it works offline.
 
 ```
 index.html      all screens (setup / reveal / discuss / results)
-css/style.css   sticker-style mobile UI
-js/words.js     word database: 18 categories × 40+ entries {word, easy hint, hard hint, similar}
+css/style.css   neon party-night mobile UI
+js/words.js     word database: 19 categories, 600+ entries {word, easy / tricky / hard hint, similar}
+                (the header comment explains how each hint level is balanced)
 js/songs.js     song-theme database: 8 categories, 148 themes {theme, example hint songs}
 js/app.js       game state machine
 sw.js           offline cache

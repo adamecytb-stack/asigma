@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <meta name="theme-color" content="#ededed">
+  <meta name="theme-color" content="#0e0c16">
   <meta name="description" content="Imposter?! — the pass-the-phone party game. Everyone gets the word, one of you doesn't.">
   <title>Imposter?!</title>
   <link rel="manifest" href="manifest.json">
@@ -11,13 +11,15 @@
   <link rel="apple-touch-icon" href="assets/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Imposter?!">
   <link rel="preload" href="assets/fonts/archivo-black-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/archivo-var-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+
+  <div class="bg-glow" aria-hidden="true"><i></i><i></i><i></i></div>
 
   <main id="app">
 
@@ -31,15 +33,15 @@
           <button type="button" data-game="songs"><span aria-hidden="true">🎵</span> SONGS</button>
         </div>
         <div id="scoreboard" class="scoreboard hidden">
-          <span class="score-part">CREW <b id="score-crew">0</b></span>
-          <span class="score-dash">—</span>
-          <span class="score-part"><b id="score-imp">0</b> IMPOSTERS</span>
+          <span class="score-part crew">CREW <b id="score-crew">0</b></span>
+          <span class="score-dash">vs</span>
+          <span class="score-part imp"><b id="score-imp">0</b> IMPOSTERS</span>
           <button id="score-reset" type="button" aria-label="Reset score">↺</button>
         </div>
       </header>
 
       <div class="panel" id="panel-players">
-        <h2 class="panel-title">Players <span class="panel-note" id="player-count"></span></h2>
+        <h2 class="panel-title"><span><i class="pt-num">1</i>Players</span> <span class="panel-note" id="player-count"></span></h2>
         <div id="player-list"></div>
         <form id="player-form" autocomplete="off">
           <input id="player-input" type="text" placeholder="Add a player…" maxlength="16" enterkeyhint="done">
@@ -48,62 +50,71 @@
       </div>
 
       <div class="panel">
-        <h2 class="panel-title">Game mode</h2>
-        <div id="mode-list" class="mode-list"></div>
+        <h2 class="panel-title"><span><i class="pt-num">2</i>Game mode</span></h2>
+        <div id="mode-list" class="mode-grid"></div>
+        <div id="mode-desc" class="mode-desc" aria-live="polite"></div>
       </div>
 
       <div class="panel">
-        <h2 class="panel-title">Imposters</h2>
+        <h2 class="panel-title"><span><i class="pt-num">3</i>Imposters</span></h2>
         <div id="seg-imposters" class="seg-row"></div>
-        <h2 class="panel-title spaced">Discussion timer</h2>
+        <h2 class="panel-title spaced"><span>Discussion timer</span></h2>
         <div id="seg-timer" class="seg-row"></div>
       </div>
 
       <div class="panel">
-        <h2 class="panel-title"><span id="cats-title">Categories</span>
+        <h2 class="panel-title"><span><i class="pt-num">4</i><span id="cats-title">Categories</span></span>
           <button id="cats-all" type="button" class="chip-btn">SELECT ALL</button>
         </h2>
         <div id="cat-grid" class="cat-grid"></div>
         <p class="pool-size" id="pool-size"></p>
       </div>
 
-      <p id="setup-error" class="setup-error" role="alert"></p>
-      <button id="btn-start" class="big-btn tilt" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9V3z"/></svg>
-        START GAME
-      </button>
       <footer class="credits">put the phone in the middle · trust no one</footer>
+
+      <div class="start-bar">
+        <p id="setup-error" class="setup-error" role="alert"></p>
+        <button id="btn-start" class="big-btn" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/></svg>
+          START GAME
+        </button>
+      </div>
     </section>
 
     <!-- ============ REVEAL (pass the phone) ============ -->
     <section id="screen-reveal" class="screen hidden">
       <header class="mini-header">
         <div class="logo-chip small">IMPOSTER<span class="logo-q">?!</span></div>
+        <p class="reveal-progress" id="reveal-progress"></p>
         <button class="x-btn" id="btn-abort-reveal" aria-label="Quit round">×</button>
       </header>
 
       <div id="reveal-card" class="reveal-card">
         <div class="card-face card-front">
+          <p class="card-kicker">pass the phone to</p>
           <h2 class="card-name" id="rc-name">PLAYER 1</h2>
-          <p class="card-warn" id="rc-warn">Do not tell the word to other players.</p>
+          <p class="card-warn" id="rc-warn">Don't let anyone else see the screen.</p>
           <div class="hold-zone">
-            <svg class="hand-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M9 11.24V7.5C9 6.12 10.12 5 11.5 5S14 6.12 14 7.5v3.74c1.21-.81 2-2.18 2-3.74C16 5.01 13.99 3 11.5 3S7 5.01 7 7.5c0 1.56.79 2.93 2 3.74zm9.84 4.63l-4.54-2.26c-.17-.07-.35-.11-.54-.11H13v-6c0-.83-.67-1.5-1.5-1.5S10 6.67 10 7.5v10.74l-3.43-.72c-.08-.01-.15-.03-.24-.03-.31 0-.59.13-.79.33l-.79.8 4.94 4.94c.27.27.65.44 1.06.44h6.79c.75 0 1.33-.55 1.44-1.28l.75-5.27c.01-.07.02-.14.02-.2 0-.62-.38-1.16-.91-1.38z"/>
-            </svg>
+            <div class="hold-ring">
+              <svg class="hand-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 11.24V7.5C9 6.12 10.12 5 11.5 5S14 6.12 14 7.5v3.74c1.21-.81 2-2.18 2-3.74C16 5.01 13.99 3 11.5 3S7 5.01 7 7.5c0 1.56.79 2.93 2 3.74zm9.84 4.63l-4.54-2.26c-.17-.07-.35-.11-.54-.11H13v-6c0-.83-.67-1.5-1.5-1.5S10 6.67 10 7.5v10.74l-3.43-.72c-.08-.01-.15-.03-.24-.03-.31 0-.59.13-.79.33l-.79.8 4.94 4.94c.27.27.65.44 1.06.44h6.79c.75 0 1.33-.55 1.44-1.28l.75-5.27c.01-.07.02-.14.02-.2 0-.62-.38-1.16-.91-1.38z"/>
+              </svg>
+            </div>
             <p class="hold-label">HOLD TO REVEAL</p>
           </div>
         </div>
         <div class="card-face card-back">
           <h2 class="card-name" id="rc-name-back">PLAYER 1</h2>
           <div id="rc-secret" class="rc-secret"></div>
+          <p class="card-release">let go to hide</p>
         </div>
       </div>
 
-      <button id="btn-next" class="big-btn tilt" type="button" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l11 8-11 8V4zm13 0h3v16h-3z"/></svg>
+      <button id="btn-next" class="big-btn" type="button" disabled>
         <span id="btn-next-label">NEXT PLAYER</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.3 5.3a1 1 0 0 1 1.4 0l6 6a1 1 0 0 1 0 1.4l-6 6a1 1 0 1 1-1.4-1.4l4.3-4.3H4a1 1 0 1 1 0-2h13.6l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg>
       </button>
-      <p class="reveal-progress" id="reveal-progress"></p>
+      <p class="next-note" id="next-note">peek first, then pass it on</p>
     </section>
 
     <!-- ============ DISCUSS ============ -->
@@ -119,14 +130,26 @@
         <p class="discuss-sub" id="discuss-sub">describe the word — don't say it!</p>
       </div>
 
+      <ol class="discuss-steps" id="discuss-steps">
+        <li>Go round the circle — everyone gives <b>one clue</b>.</li>
+        <li>Too vague? Sus. Too obvious? You just helped the imposter.</li>
+        <li>Ready to accuse? Vote, then reveal.</li>
+      </ol>
+
       <div id="timer-box" class="timer-box hidden">
-        <div id="timer-display" class="timer-display">5:00</div>
+        <div class="timer-ring">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="tr-track" cx="60" cy="60" r="54"></circle>
+            <circle class="tr-fill" id="timer-fill" cx="60" cy="60" r="54"></circle>
+          </svg>
+          <div id="timer-display" class="timer-display">5:00</div>
+        </div>
         <button id="timer-toggle" class="chip-btn" type="button">PAUSE</button>
       </div>
 
-      <button id="btn-to-results" class="big-btn tilt danger" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7zm-3 19a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9v1z"/></svg>
-        REVEAL IMPOSTER
+      <button id="btn-to-results" class="big-btn danger" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
+        REVEAL THE IMPOSTER
       </button>
     </section>
 
@@ -150,16 +173,18 @@
             <span class="rw-value" id="results-decoy">?</span>
           </div>
         </div>
+        <p class="results-hint hidden" id="results-hint"></p>
         <p class="results-cat" id="results-cat"></p>
       </div>
 
+      <p class="verdict-q">Who won this round?</p>
       <div class="verdict-row" id="verdict-row">
-        <button class="verdict-btn crew" id="btn-crew-won" type="button">CREW<br>WON</button>
-        <button class="verdict-btn imp" id="btn-imp-won" type="button">IMPOSTER<br>WON</button>
+        <button class="verdict-btn crew" id="btn-crew-won" type="button"><span>🛡️</span>CREW</button>
+        <button class="verdict-btn imp" id="btn-imp-won" type="button"><span>🔪</span>IMPOSTER</button>
       </div>
 
-      <button id="btn-play-again" class="big-btn tilt" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg>
+      <button id="btn-play-again" class="big-btn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V2L7.5 6.5 12 11V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg>
         PLAY AGAIN
       </button>
       <button id="btn-new-setup" class="ghost-btn" type="button">change players / settings</button>
@@ -173,8 +198,8 @@
       <h3 id="modal-title">Quit this round?</h3>
       <p id="modal-text">The word will be thrown away.</p>
       <div class="modal-btns">
-        <button id="modal-cancel" class="ghost-btn" type="button">Keep playing</button>
         <button id="modal-ok" class="big-btn small-btn" type="button">Yes, quit</button>
+        <button id="modal-cancel" class="ghost-btn" type="button">Keep playing</button>
       </div>
     </div>
   </div>

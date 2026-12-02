@@ -7,7 +7,7 @@
   const LS = {
     players: "iw_players",
     settings: "iw_settings",
-    used: "iw_used_words",
+    used: "iw_used_words_v2",
     usedSongs: "iw_used_songs",
     score: "iw_score"
   };
@@ -26,30 +26,47 @@
 
   /* ---------------- state ---------------- */
 
+  /* diff: 1-4 difficulty pips for the imposter (0 = no pips)
+     ex:   example shown under the grid — every hint mode uses the same word so you can compare */
   const MODES = [
     {
       id: "classic",
       emoji: "🕵️",
       title: "Classic",
-      desc: "Everyone gets the word. The imposter knows they're the imposter and gets an easy hint."
+      diff: 1,
+      desc: "The imposter gets an easy hint that names the kind of thing. Good for first games.",
+      ex: "Pizza → “Italian dish”"
+    },
+    {
+      id: "tricky",
+      emoji: "🧩",
+      title: "Tricky",
+      diff: 2,
+      badge: "NEW",
+      desc: "The imposter gets a riddle-style hint that fits the word and a few other things too. Enough to get close, but you can't just repeat it — you have to work out the word.",
+      ex: "Pizza → “Ordered in way more often than it's cooked at home”"
     },
     {
       id: "hardhint",
       emoji: "🌶️",
-      title: "Hard Hints",
-      desc: "Like Classic, but the imposter's hint is vague and sneaky — no dead giveaways."
+      title: "Hard",
+      diff: 3,
+      desc: "One far-off association. The imposter has to listen to everyone's clues to crack it.",
+      ex: "Pizza → “Friday night”"
     },
     {
       id: "nohint",
       emoji: "🕳️",
       title: "No Hint",
-      desc: "The imposter knows they're the imposter but gets no hint at all. Brutal."
+      diff: 4,
+      desc: "The imposter knows they're the imposter, and that's it. Bluff from the first clue."
     },
     {
       id: "undercover",
       emoji: "🎭",
       title: "Undercover",
-      desc: "Nobody is told they're the imposter — they just get a slightly different word."
+      desc: "Nobody is told they're the imposter — the imposter just gets a similar word and might not even realise.",
+      ex: "Crew sees Pizza · imposter sees Lasagna"
     }
   ];
 
@@ -58,12 +75,14 @@
       id: "hint",
       emoji: "🎵",
       title: "Hint Song",
+      diff: 2,
       desc: "Everyone gets the theme. The imposter knows they're the imposter and gets one song that fits it."
     },
     {
       id: "nohint",
       emoji: "🕳️",
       title: "No Hint",
+      diff: 4,
       desc: "The imposter gets nothing. Listen to the first few songs and pray."
     },
     {
@@ -73,6 +92,8 @@
       desc: "Nobody is told they're the imposter — they just get a different theme from the same category."
     }
   ];
+
+  const HINT_LABELS = { classic: "Hint", tricky: "Tricky hint", hardhint: "Hard hint", hint: "Hint song" };
 
   const GAMES = {
     words: { tagline: "the pass-the-phone party game", catsTitle: "Categories", unit: "words" },
@@ -101,7 +122,7 @@
   let settings = Object.assign(
     {
       game: "words",
-      mode: "classic", cats: ["food", "objects", "animals"],
+      mode: "tricky", cats: ["food", "animals", "movies", "places", "internet"],
       songMode: "hint", songCats: Object.keys(SONG_DB),
       imposters: "1", timer: 0
     },
@@ -113,6 +134,7 @@
   settings.songCats = settings.songCats.filter((c) => SONG_DB[c]);
   if (!settings.songCats.length) settings.songCats = Object.keys(SONG_DB);
   if (!GAMES[settings.game]) settings.game = "words";
+  if (!MODES.some((m) => m.id === settings.mode)) settings.mode = "tricky";
 
   /* the two games share players / imposters / timer, but each has its own
      modes, categories and database */
@@ -132,7 +154,7 @@
   }
   let score = load(LS.score, { crew: 0, imp: 0 });
 
-  let round = null;      // { game, mode, catKey, word, hint, hardHint, similar, imposters:[], idx, seen:[], starter }
+  let round = null;      // { game, mode, catKey, word, hint, trickyHint, hardHint, similar, imposters:[], idx, seen:[], starter }
   let timerState = null; // { remaining, paused, handle }
   let wakeLock = null;
 
@@ -225,6 +247,8 @@
       const dot = document.createElement("span");
       dot.className = "player-dot";
       dot.style.background = `var(--c${i % CARD_COLORS})`;
+      const initial = (n) => (n.trim()[0] || "?").toUpperCase();
+      dot.textContent = initial(name);
       const input = document.createElement("input");
       input.type = "text";
       input.maxLength = 16;
@@ -232,6 +256,7 @@
       input.setAttribute("aria-label", `Player ${i + 1} name`);
       input.addEventListener("input", () => {
         players[i] = input.value;
+        dot.textContent = initial(input.value);
         save(LS.players, players);
       });
       const btn = document.createElement("button");
@@ -251,7 +276,7 @@
       row.append(dot, input, btn);
       list.appendChild(row);
     });
-    $("player-count").textContent = `${players.length}/${MAX_PLAYERS} · min 3`;
+    $("player-count").textContent = `${players.length} / ${MAX_PLAYERS}`;
   }
 
   $("player-form").addEventListener("submit", (e) => {
@@ -273,27 +298,51 @@
 
   /* ---------------- setup: modes / segments / categories ---------------- */
 
+  function pipsHTML(diff) {
+    if (!diff) return `<span class="mode-pips sneaky">sneaky</span>`;
+    let html = `<span class="mode-pips" aria-label="difficulty ${diff} of 4">`;
+    for (let k = 1; k <= 4; k++) html += `<i${k <= diff ? ' class="on"' : ""}></i>`;
+    return html + `</span>`;
+  }
+
+  function renderModeDesc() {
+    const m = activeModes().find((x) => x.id === getMode()) || activeModes()[0];
+    const box = $("mode-desc");
+    box.innerHTML =
+      `<p>${m.desc}</p>` +
+      (m.ex ? `<p class="mode-ex"><span>example</span>${escapeHTML(m.ex)}</p>` : "");
+    box.classList.remove("swap");
+    void box.offsetWidth;
+    box.classList.add("swap");
+  }
+
   function buildModes() {
     const list = $("mode-list");
     list.innerHTML = "";
-    activeModes().forEach((m) => {
+    const modes = activeModes();
+    modes.forEach((m, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "mode-card" + (getMode() === m.id ? " selected" : "");
+      const wide = modes.length % 2 === 1 && idx === modes.length - 1;
+      btn.className = "mode-card" + (getMode() === m.id ? " selected" : "") + (wide ? " wide" : "");
       btn.dataset.mode = m.id;
       btn.innerHTML =
+        (m.badge ? `<span class="mode-badge">${m.badge}</span>` : "") +
         `<span class="mode-emoji">${m.emoji}</span>` +
-        `<span class="mode-text"><b>${m.title}</b><span>${m.desc}</span></span>`;
+        `<b class="mode-title">${m.title}</b>` +
+        pipsHTML(m.diff);
       btn.addEventListener("click", () => {
         if (getMode() === m.id) return;
         setMode(m.id);
         save(LS.settings, settings);
         list.querySelectorAll(".mode-card").forEach((b) =>
           b.classList.toggle("selected", b.dataset.mode === m.id));
+        renderModeDesc();
         vibrate(10);
       });
       list.appendChild(btn);
     });
+    renderModeDesc();
   }
 
   function buildImposterSeg() {
@@ -313,10 +362,12 @@
       });
       row.appendChild(btn);
     });
+    const old = $("imposter-note");
+    if (old) old.remove();
     const note = document.createElement("span");
     note.className = "seg-note";
     note.id = "imposter-note";
-    row.appendChild(note);
+    row.after(note);
     updateImposterSeg();
   }
 
@@ -362,7 +413,10 @@
       btn.type = "button";
       btn.className = "cat-chip" + (getCats().includes(key) ? " selected" : "");
       btn.dataset.cat = key;
-      btn.innerHTML = `<span class="cat-emoji">${cat.emoji}</span><span>${cat.name}</span>`;
+      btn.innerHTML =
+        `<span class="cat-emoji">${cat.emoji}</span>` +
+        `<span class="cat-name">${cat.name}</span>` +
+        `<span class="cat-count">${listOf(cat).length}</span>`;
       btn.addEventListener("click", () => {
         const cats = getCats();
         const i = cats.indexOf(key);
@@ -384,7 +438,7 @@
     const db = activeDB();
     const n = getCats().reduce((sum, key) => sum + listOf(db[key]).length, 0);
     $("pool-size").textContent = n
-      ? `${n} ${GAMES[settings.game].unit} in play — no repeats until they're all used`
+      ? `${n} ${GAMES[settings.game].unit} in play · no repeats until they're all used`
       : "pick at least one category";
   }
 
@@ -412,6 +466,7 @@
   function renderGameSwitch() {
     gameSwitch.querySelectorAll("button").forEach((b) =>
       b.classList.toggle("selected", b.dataset.game === settings.game));
+    gameSwitch.dataset.active = settings.game;
     $("tagline").textContent = GAMES[settings.game].tagline;
     $("cats-title").textContent = GAMES[settings.game].catsTitle;
   }
@@ -532,6 +587,7 @@
         catKey: pick.key,
         word: pick.entry.t,
         hint: pick.entry.s[Math.floor(Math.random() * pick.entry.s.length)],
+        trickyHint: null,
         hardHint: null,
         similar: themes[d].t
       };
@@ -541,6 +597,7 @@
         catKey: pick.key,
         word: pick.entry.w,
         hint: pick.entry.h,
+        trickyHint: pick.entry.t,
         hardHint: pick.entry.hh,
         similar: pick.entry.s
       };
@@ -592,17 +649,20 @@
     $("rc-name").textContent = name;
     $("rc-name-back").textContent = name;
     $("rc-warn").textContent = round.game === "songs"
-      ? "Don't tell anyone the theme."
-      : "Do not tell the word to other players.";
+      ? "Only you look. Don't tell anyone the theme."
+      : "Only you look. Don't tell anyone the word.";
     $("rc-secret").innerHTML = buildSecretHTML(i);
     btnNext.disabled = !round.seen[i];
-    $("btn-next-label").textContent =
-      i < players.length - 1 ? "NEXT PLAYER" : "EVERYONE'S READY";
+    const last = i === players.length - 1;
+    $("btn-next-label").textContent = last ? "EVERYONE'S READY" : `PASS TO ${players[i + 1].toUpperCase()}`;
+    $("next-note").textContent = round.seen[i]
+      ? (last ? "put the phone in the middle" : "hand it over — no peeking")
+      : "peek first, then pass it on";
     $("reveal-progress").innerHTML =
       players.map((_, k) =>
         `<span class="dot${k < i ? " done" : k === i ? " now" : ""}"></span>`
       ).join("") +
-      `<em>${i + 1} / ${players.length}</em>`;
+      `<em>${i + 1}/${players.length}</em>`;
   }
 
   function buildSecretHTML(playerIdx) {
@@ -615,13 +675,19 @@
       // looks exactly like a crew card — just a different word
       return `<div class="word-pill">${escapeHTML(round.similar)}</div>`;
     }
-    const hintText =
-      round.mode === "classic" ? round.hint :
-      round.mode === "hardhint" ? round.hardHint : null;
+    const hintText = wordHintFor(round);
     const hint = hintText
-      ? `<span class="ip-hint">Hint: ${escapeHTML(hintText)}</span>`
-      : `<span class="ip-task">Blend in. Don't get caught.</span>`;
-    return `<div class="imposter-pill"><span class="ip-title">You are the imposter!</span>${hint}</div>`;
+      ? `<span class="ip-hint-box"><span class="ip-hint-label">${HINT_LABELS[round.mode]}</span>` +
+        `<span class="ip-hint">${escapeHTML(hintText)}</span></span>`
+      : `<span class="ip-task">No hint. Listen closely, blend in, don't get caught.</span>`;
+    return `<div class="imposter-pill"><span class="ip-kicker">shh…</span><span class="ip-title">You're the imposter</span>${hint}</div>`;
+  }
+
+  function wordHintFor(r) {
+    if (r.mode === "classic") return r.hint;
+    if (r.mode === "tricky") return r.trickyHint;
+    if (r.mode === "hardhint") return r.hardHint;
+    return null;
   }
 
   /* "Title — Artist" → two lines */
@@ -637,9 +703,9 @@
     if (!isImposter) return themePill(round.word);
     if (round.mode === "undercover") return themePill(round.similar);
     const hint = round.mode === "hint"
-      ? `<span class="ip-hint">Hint song:</span>${songHTML(round.hint)}`
+      ? `<span class="ip-hint-box"><span class="ip-hint-label">Hint song</span>${songHTML(round.hint)}</span>`
       : `<span class="ip-task">No hint. Listen to the others' songs and pick one that blends in.</span>`;
-    return `<div class="imposter-pill"><span class="ip-title">You are the imposter!</span>${hint}</div>`;
+    return `<div class="imposter-pill"><span class="ip-kicker">shh…</span><span class="ip-title">You're the imposter</span>${hint}</div>`;
   }
 
   function showSecret() {
@@ -648,6 +714,8 @@
       round.seen[round.idx] = true;
       btnNext.disabled = false;
       btnNext.classList.add("armed");
+      $("next-note").textContent = round.idx === players.length - 1
+        ? "put the phone in the middle" : "hand it over — no peeking";
     }
     vibrate(25);
   }
@@ -696,7 +764,14 @@
     $("discuss-kicker").textContent = songs ? "FIRST TO PLAY A SONG" : "FIRST TO SPEAK";
     sub.textContent = songs
       ? "go around and play your song — don't say the theme!"
-      : "describe the word — don't say it!";
+      : "give one clue — don't say the word!";
+    $("discuss-steps").innerHTML = songs
+      ? "<li>Go round the circle — everyone plays <b>one song</b>.</li>" +
+        "<li>Too random? Sus. Too on-the-nose? You just helped the imposter.</li>" +
+        "<li>Ready to accuse? Vote, then reveal.</li>"
+      : "<li>Go round the circle — everyone gives <b>one clue</b>.</li>" +
+        "<li>Too vague? Sus. Too obvious? You just helped the imposter.</li>" +
+        "<li>Do a second lap if nobody's sure. Then vote and reveal.</li>";
     sub.classList.remove("timeup");
 
     // drumroll: cycle through names, then land on the starter
@@ -727,8 +802,8 @@
       box.classList.add("hidden");
       return;
     }
-    box.classList.remove("hidden");
-    timerState = { remaining: settings.timer * 60, paused: false, handle: null };
+    box.classList.remove("hidden", "paused", "urgent");
+    timerState = { remaining: settings.timer * 60, total: settings.timer * 60, paused: false, handle: null };
     updateTimerDisplay();
     $("timer-toggle").textContent = "PAUSE";
     timerState.handle = setInterval(() => {
@@ -752,6 +827,11 @@
     const el = $("timer-display");
     el.textContent = `${m}:${s}`;
     el.classList.toggle("urgent", t <= 30);
+    const fill = $("timer-fill");
+    const C = 2 * Math.PI * 54;
+    fill.style.strokeDasharray = C;
+    fill.style.strokeDashoffset = C * (1 - t / timerState.total);
+    $("timer-box").classList.toggle("urgent", t <= 30);
   }
 
   function stopTimer() {
@@ -763,6 +843,7 @@
     if (!timerState) return;
     timerState.paused = !timerState.paused;
     $("timer-toggle").textContent = timerState.paused ? "RESUME" : "PAUSE";
+    $("timer-box").classList.toggle("paused", timerState.paused);
   });
 
   /* ---------------- results ---------------- */
@@ -795,12 +876,15 @@
 
     const songs = round.game === "songs";
     const cat = (songs ? SONG_DB : WORD_DB)[round.catKey];
-    const usedHint =
-      round.mode === "classic" || round.mode === "hint" ? round.hint :
-      round.mode === "hardhint" ? round.hardHint : null;
-    $("results-cat").textContent = usedHint
-      ? `${cat.emoji} ${cat.name} · the hint ${songs ? "song " : ""}was “${usedHint}”`
-      : `${cat.emoji} ${cat.name}`;
+    const usedHint = songs ? (round.mode === "hint" ? round.hint : null) : wordHintFor(round);
+    const hintEl = $("results-hint");
+    if (usedHint) {
+      hintEl.innerHTML = `<span>${HINT_LABELS[round.mode]}</span>“${escapeHTML(usedHint)}”`;
+      hintEl.classList.remove("hidden");
+    } else {
+      hintEl.classList.add("hidden");
+    }
+    $("results-cat").textContent = `${cat.emoji} ${cat.name}`;
 
     const crewBtn = $("btn-crew-won");
     const impBtn = $("btn-imp-won");
